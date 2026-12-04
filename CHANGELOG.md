@@ -1,5 +1,14 @@
 # Teknoo Software - States library - Change Log
 
+## [7.1.15] - 2026-12-04
+### Stable Release
+- Fix another BC Break from PHPStan introduced in minor version 2.4.0 (new method
+  `ExtendedMethodReflection::getSideEffects()`): states' methods return the side effects derived by PHPStan from
+  `hasSideEffects()` and from theirs parameters, like PHPStan does for its own methods without listed effects.
+- PHPStan extension: like PHPStan 2.4.0 does for its own methods, a state's method returning `void` with a parameter
+  tagged `@param-pure-unless-callable-is-impure` has only the side effects of the callable (`hasSideEffects()` is no
+  longer `Yes` for this method).
+
 ## [7.1.14] - 2026-11-16
 ### Stable Release
 - Fix another BC Break from PHPStan introduced in patch version 2.3.6 (types call `ClassReflection::isGeneric()`

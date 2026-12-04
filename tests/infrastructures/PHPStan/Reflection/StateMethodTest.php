@@ -50,6 +50,7 @@ use PHPStan\Reflection\InitializerExprTypeResolver;
 use PHPStan\Reflection\Php\PhpClassReflectionExtension;
 use PHPStan\Reflection\Php\PhpParameterReflection;
 use PHPStan\Reflection\ReflectionProvider;
+use PHPStan\Reflection\SideEffects;
 use PHPStan\TrinaryLogic;
 use PHPStan\Type\Generic\TemplateTypeMap;
 use PHPStan\Type\Generic\TemplateTypeVarianceMap;
@@ -573,6 +574,99 @@ class StateMethodTest extends TestCase
     {
         $this->assertEquals(TrinaryLogic::createNo(), $this->buildInstance(isPure: true)->hasSideEffects());
         $this->assertEquals(TrinaryLogic::createYes(), $this->buildInstance(isPure: false)->hasSideEffects());
+    }
+
+    /**
+     * Like PHPStan 2.4.0 does for its own methods, a method returning `void` with a parameter tagged
+     * `@param-pure-unless-callable-is-impure` has only the side effects of the callable : its purity is used.
+     */
+    public function testHasSideEffectsOfAVoidMethodWithAPureUnlessCallableIsImpureParameter(): void
+    {
+        $phpDoc = $this->buildPhpDoc(['paramsPureUnlessCallableIsImpure' => ['callback' => true]]);
+
+        $this->assertEquals(
+            TrinaryLogic::createNo(),
+            $this->buildInstance(isPure: true, phpDocReturnType: new VoidType(), resolvedPhpDoc: $phpDoc)
+                ->hasSideEffects()
+        );
+        $this->assertEquals(
+            TrinaryLogic::createMaybe(),
+            $this->buildInstance(isPure: null, phpDocReturnType: new VoidType(), resolvedPhpDoc: $phpDoc)
+                ->hasSideEffects()
+        );
+        $this->assertEquals(
+            TrinaryLogic::createYes(),
+            $this->buildInstance(isPure: false, phpDocReturnType: new VoidType(), resolvedPhpDoc: $phpDoc)
+                ->hasSideEffects()
+        );
+
+        $notTagged = $this->buildPhpDoc(['paramsPureUnlessCallableIsImpure' => ['callback' => false]]);
+        $this->assertEquals(
+            TrinaryLogic::createYes(),
+            $this->buildInstance(isPure: true, phpDocReturnType: new VoidType(), resolvedPhpDoc: $notTagged)
+                ->hasSideEffects()
+        );
+    }
+
+    public function testGetSideEffects(): void
+    {
+        $sideEffects = $this->buildInstance()->getSideEffects();
+        $this->assertInstanceOf(SideEffects::class, $sideEffects);
+        $this->assertEquals(TrinaryLogic::createYes(), $sideEffects->hasAny());
+
+        $this->assertEquals(
+            TrinaryLogic::createYes(),
+            $this->buildInstance(isPure: true, phpDocReturnType: new VoidType())->getSideEffects()->hasAny()
+        );
+        $this->assertEquals(TrinaryLogic::createNo(), $this->buildInstance(isPure: true)->getSideEffects()->hasAny());
+        $this->assertEquals(
+            TrinaryLogic::createMaybe(),
+            $this->buildInstance(isPure: null)->getSideEffects()->hasAny()
+        );
+        $this->assertSame([], $this->buildInstance()->getSideEffects()->getEffectNames());
+    }
+
+    /**
+     * Parameters tagged `@param-pure-unless-callable-is-impure` bring the side effects of the callable passed there,
+     * parameters tagged `@param-pure-unless-parameter-passed` are written by the call.
+     */
+    public function testGetSideEffectsWithConditionallyPureParameters(): void
+    {
+        $declaringFunction = $this->createStub(BetterReflectionFunction::class);
+        $declaringFunction->method('getName')->willReturn('{closure}');
+        $declaringFunction->method('getFileName')->willReturn('closure.php');
+
+        $buildParameter = function (string $name) use ($declaringFunction): BetterReflectionParameter {
+            $parameter = $this->createStub(BetterReflectionParameter::class);
+            $parameter->function = $declaringFunction;
+            $parameter->attributes = [];
+            $parameter->name = $name;
+            // PHPStan identifies parameters' side effects by theirs names
+            $parameter->method('getName')->willReturn($name);
+
+            return $parameter;
+        };
+
+        $phpDoc = $this->buildPhpDoc([
+            'paramsPureUnlessCallableIsImpure' => ['callback' => true],
+            'paramsPureUnlessParameterPassed' => ['flag' => true],
+        ]);
+
+        // PhpParameterReflection requires the final class InitializerExprTypeResolver, not the contract
+        $resolver = new ReflectionClass(InitializerExprTypeResolver::class)->newInstanceWithoutConstructor();
+
+        $sideEffects = $this->buildInstance(
+            isPure: true,
+            closureParameters: [$buildParameter('callback'), $buildParameter('flag'), $buildParameter('other')],
+            initializerExprTypeResolver: $resolver,
+            resolvedPhpDoc: $phpDoc,
+        )->getSideEffects();
+
+        $this->assertEquals(['callback' => TrinaryLogic::createYes()], $sideEffects->getCalledParameters());
+        $this->assertEquals(['flag' => TrinaryLogic::createYes()], $sideEffects->getWrittenParameters());
+        $this->assertEquals(TrinaryLogic::createMaybe(), $sideEffects->hasAny());
+        $this->assertEquals(TrinaryLogic::createYes(), $sideEffects->writesParameter('flag'));
+        $this->assertEquals(TrinaryLogic::createNo(), $sideEffects->writesParameter('other'));
     }
 
     /**

@@ -44,6 +44,8 @@ use PHPStan\Reflection\MethodPrototypeReflection;
 use PHPStan\Reflection\MissingMethodFromReflectionException;
 use PHPStan\Reflection\Php\PhpParameterReflection;
 use PHPStan\Reflection\ReflectionProvider;
+use PHPStan\Reflection\SideEffects;
+use PHPStan\Reflection\SideEffectsFactory;
 use PHPStan\ShouldNotHappenException;
 use PHPStan\TrinaryLogic;
 use PHPStan\Type\Generic\TemplateTypeHelper;
@@ -59,6 +61,7 @@ use Teknoo\States\PHPStan\Contracts\Reflection\AttributeReflectionFactoryInterfa
 use Teknoo\States\PHPStan\Contracts\Reflection\InitializerExprTypeResolverInterface;
 
 use function array_map;
+use function in_array;
 use function strtolower;
 
 /**
@@ -244,7 +247,12 @@ class StateMethod implements ExtendedMethodReflection
      */
     public function hasSideEffects(): TrinaryLogic
     {
-        if ($this->getReturnType()->isVoid()->yes()) {
+        //Like PHPStan, a void method with a parameter tagged `@param-pure-unless-callable-is-impure` has only the side
+        //effects of the callable. PHPStan excludes also constructors, but a state's method is never a constructor
+        if (
+            $this->getReturnType()->isVoid()->yes()
+            && !in_array(true, $this->resolvedPhpDoc?->getParamsPureUnlessCallableIsImpure() ?? [], true)
+        ) {
             return TrinaryLogic::createYes();
         }
 
@@ -476,5 +484,15 @@ class StateMethod implements ExtendedMethodReflection
     public function getResolvedPhpDoc(): ?ResolvedPhpDocBlock
     {
         return $this->resolvedPhpDoc;
+    }
+
+    /**
+     * @throws ShouldNotHappenException
+     */
+    public function getSideEffects(): SideEffects
+    {
+        //Like PHPStan for its own methods without listed effects : side effects are derived from `hasSideEffects()`
+        //and from parameters tagged `@param-pure-unless-callable-is-impure` or `@param-pure-unless-parameter-passed`
+        return SideEffectsFactory::createFromReflection($this);
     }
 }
